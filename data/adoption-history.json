@@ -298,5 +298,10 @@
     "date": "2026-12-02",
     "source": "domainsMonitor",
     "value": 1910454
+  },
+  {
+    "date": "2026-12-03",
+    "source": "domainsMonitor",
+    "value": 1910958
   }
 ]
