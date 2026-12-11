@@ -32,7 +32,7 @@ export default function ProjectSaleBanner() {
         <a
           href={projectSaleConfig.url}
           target="_blank"
-          rel="noopener noreferrer nofollow"
+          rel="noopener nofollow"
           className="font-semibold text-slate-900 hover:text-emerald-800 underline underline-offset-2 transition-colors whitespace-nowrap"
         >
           {linkText}
