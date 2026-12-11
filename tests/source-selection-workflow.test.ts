@@ -89,9 +89,10 @@ describe('GitHub Actions Adoption Workflow Architecture', () => {
     expect(content).toContain('--source domains-monitor');
     expect(content).toContain('chore(adoption): update Domains Monitor data');
 
-    // Job B: ForSaleDNS on self-hosted macOS runner (residential IP required to bypass Cloudflare bot challenge)
+    // Job B: ForSaleDNS on GitHub-hosted ubuntu-latest runner (no self-hosted dependency)
     expect(content).toContain('forsaledns:');
-    expect(content).toMatch(/runs-on:\s*\[self-hosted,\s*macOS,\s*rfc10023\]/);
+    expect(content).not.toMatch(/runs-on:\s*\[self-hosted/);
+    expect(content.match(/runs-on:\s*ubuntu-latest/g)).toHaveLength(2);
     expect(content).toContain('needs: domains-monitor');
     expect(content).toContain('--source forsaledns');
     expect(content).toContain('chore(adoption): update ForSaleDNS data');
