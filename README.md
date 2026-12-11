@@ -81,3 +81,14 @@ dig TXT _for-sale.forsaledns.net +short
 ## 📄 License
 
 Open-source under the [MIT License](LICENSE). Maintained by the [RFC 10023 Project](https://www.rfc10023.de).
+
+## Verkaufshinweis deaktivieren
+
+Der dezente zweisprachige Hinweis zum Projektverkauf (DE/EN) oberhalb der Navigation wird zentral über `src/config/projectSale.ts` gesteuert. Zum vollständigen Deaktivieren (kein Markup im Build/DOM) genügt das Setzen von `enabled: false`:
+
+```ts
+export const projectSaleConfig = {
+  enabled: false,
+  ...
+} as const;
+```
