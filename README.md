@@ -84,7 +84,7 @@ Open-source under the [MIT License](LICENSE). Maintained by the [RFC 10023 Proje
 
 ## ⚙️ Operations & Handover
 
-- **Automated Telemetry (`update-adoption.yml`)**: Both `domains-monitor` (05:00 UTC) and `forsaledns` (13:30 UTC) are configured on GitHub-hosted `ubuntu-latest` runners with minimal `contents: write` permissions and no custom secrets. `domains-monitor` updates daily; `forsaledns.net` currently enforces a Cloudflare bot challenge (`HTTP 403`, `cf-mitigated=challenge`) on GitHub-hosted datacenter IPs (see [docs/HANDOVER.md](docs/HANDOVER.md) for verified details and owner options).
+- **Automated Telemetry (`update-adoption.yml`)**: `domains-monitor` (05:00 UTC) runs on GitHub-hosted `ubuntu-latest`; `forsaledns` (13:30 UTC) runs on `[self-hosted, macOS, rfc10023]` because `forsaledns.net` enforces a Cloudflare bot challenge (`HTTP 403`, `cf-mitigated=challenge`) on GitHub-hosted datacenter IPs (verified in Run `48790042687`). Minimal `contents: write` permissions, no custom secrets. See [docs/HANDOVER.md](docs/HANDOVER.md) for buyer self-hosted runner setup and official ForSaleDNS CI allowlisting as a future alternative.
 - **Data Stagnation & Integrity**: `latestSnapshotDate` and `lastSuccessfulFetch` are tracked separately so upstream stagnation never creates artificial snapshots or overwrites historical measurements.
 - **Full Handover Guide**: See [docs/HANDOVER.md](docs/HANDOVER.md) and [docs/ecosystem-tracker.md](docs/ecosystem-tracker.md) for runner configuration, manual dispatch, failure handling, and external dependencies.
 

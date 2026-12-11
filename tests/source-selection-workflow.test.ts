@@ -89,10 +89,10 @@ describe('GitHub Actions Adoption Workflow Architecture', () => {
     expect(content).toContain('--source domains-monitor');
     expect(content).toContain('chore(adoption): update Domains Monitor data');
 
-    // Job B: ForSaleDNS on GitHub-hosted ubuntu-latest runner (no self-hosted dependency)
+    // Job B: ForSaleDNS on self-hosted macOS runner (Cloudflare challenge resilience)
     expect(content).toContain('forsaledns:');
-    expect(content).not.toMatch(/runs-on:\s*\[self-hosted/);
-    expect(content.match(/runs-on:\s*ubuntu-latest/g)).toHaveLength(2);
+    expect(content).toContain('runs-on: [self-hosted, macOS, rfc10023]');
+    expect(content.match(/runs-on:\s*ubuntu-latest/g)).toHaveLength(1);
     expect(content).toContain('needs: domains-monitor');
     expect(content).toContain('--source forsaledns');
     expect(content).toContain('chore(adoption): update ForSaleDNS data');

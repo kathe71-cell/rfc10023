@@ -1,28 +1,39 @@
 # Handover & Operations Guide (`rfc10023.de`)
 
-This document summarizes the automated telemetry pipelines, runner architecture, permissions, data-integrity guarantees, and external dependencies required to operate and transfer `rfc10023.de` without local machine dependencies.
+This document summarizes the automated telemetry pipelines, runner architecture, permissions, data-integrity guarantees, and external dependencies required to operate and transfer `rfc10023.de`.
 
 ---
 
 ## 1. Runner Configuration
 
-The GitHub Actions workflow [`.github/workflows/update-adoption.yml`](../.github/workflows/update-adoption.yml) runs **100% on GitHub-hosted `ubuntu-latest` runners** with Node.js 24 (`actions/setup-node@v4`):
+The GitHub Actions workflow [`.github/workflows/update-adoption.yml`](../.github/workflows/update-adoption.yml) uses a hybrid runner setup with Node.js 24 (`actions/setup-node@v4`):
 
 | Job | Runner | Schedule (UTC) | CLI Command |
 |---|---|---|---|
-| `domains-monitor` | `ubuntu-latest` | `0 5 * * *` (daily 05:00 UTC) | `node --dns-result-order=ipv4first scripts/update-adoption.mjs --source domains-monitor` |
-| `forsaledns` | `ubuntu-latest` | `30 13 * * *` (daily 13:30 UTC) | `node --dns-result-order=ipv4first scripts/update-adoption.mjs --source forsaledns` |
+| `domains-monitor` | `ubuntu-latest` (GitHub-hosted) | `0 5 * * *` (daily 05:00 UTC) | `node --dns-result-order=ipv4first scripts/update-adoption.mjs --source domains-monitor` |
+| `forsaledns` | `[self-hosted, macOS, rfc10023]` | `30 13 * * *` (daily 13:30 UTC) | `node --dns-result-order=ipv4first scripts/update-adoption.mjs --source forsaledns` |
 
-### Historical Note & Verified Cloudflare Blocker (ForSaleDNS)
-Previously, the `forsaledns` job used `runs-on: [self-hosted, macOS, rfc10023]` because `forsaledns.net` enforced Cloudflare bot challenges against GitHub-hosted datacenter IPs (October 2026). The underlying scripts (`scripts/update-adoption.mjs` and `scripts/import-forsaledns-history.mjs`) use only standard Node.js APIs (`node:fs`, `node:path`, `node:url`, `globalThis.fetch`) and have **no macOS-specific dependencies**.
+### Why GitHub-Hosted Runners Currently Do Not Work for ForSaleDNS
+Although the underlying scripts (`scripts/update-adoption.mjs` and `scripts/import-forsaledns-history.mjs`) use only standard Node.js APIs (`node:fs`, `node:path`, `node:url`, `globalThis.fetch`) and have no macOS-specific dependencies, `https://forsaledns.net/api/v1/adoption-history` enforces a Cloudflare anti-bot challenge against GitHub-hosted datacenter IPs.
 
-On `2026-12-11`, migrating `forsaledns` to `ubuntu-latest` was verified live on GitHub Actions (Run `48790042687`, Job `150000393273`):
-- **Result**: `https://forsaledns.net/api/v1/adoption-history` still returns **`HTTP 403 Forbidden`** with `server=cloudflare` and `cf-mitigated=challenge` (`<title>Just a moment...</title>`) for GitHub-hosted runner IPs.
-- **Why `ubuntu-latest` is kept for handover**: Keeping `ubuntu-latest` removes the dependency on an offline personal Mac runner (which previously left runs `queued` for up to 24 hours inside the `update-adoption` concurrency group). On `ubuntu-latest`, the job fails fast (~10 s) with a structured warning annotation, leaves all existing ForSaleDNS data and timestamps intact, and never interferes with the daily `domains-monitor` job.
-- **Options for a new owner**:
-  1. Request API/CI allowlisting from ForSaleDNS (`forsaledns.net`) so `ubuntu-latest` succeeds automatically without workflow changes.
-  2. Run `node scripts/update-adoption.mjs --source forsaledns` manually from a non-challenged environment when updating ForSaleDNS snapshots.
-  3. Optionally register your own self-hosted runner and point `jobs.forsaledns.runs-on` to it if unattended residential-IP polling is desired.
+This was explicitly re-verified on `2026-12-11` via GitHub Actions Run `48790042687` (`ubuntu-latest`):
+- **Observed response on `ubuntu-latest`**: `HTTP 403 Forbidden` with `server=cloudflare` and `cf-mitigated=challenge` (`<title>Just a moment...</title>`).
+- **Operational policy**: `forsaledns` therefore remains on `[self-hosted, macOS, rfc10023]`. Any future migration of `forsaledns` to a GitHub-hosted runner may only take place **after** a verified successful upstream data fetch on that runner.
+
+### Setting Up Your Own Self-Hosted Runner After Acquisition (Buyer Guide)
+Because the existing runner is tied to the seller's local hardware, a new owner can attach their own self-hosted runner in a few minutes (macOS or Linux; adjust the runner label in `.github/workflows/update-adoption.yml` if using Linux):
+1. Open the repository on GitHub: **Settings → Actions → Runners → New self-hosted runner**.
+2. Follow GitHub's download and `./config.sh` commands on your host machine and assign the custom label **`rfc10023`** (alongside `self-hosted` and `macOS`, or update `runs-on` in `.github/workflows/update-adoption.yml` to match your OS label).
+3. Install and start the runner as a background service:
+   ```bash
+   ./svc.sh install
+   ./svc.sh start
+   ```
+4. Ensure Node.js 24 (or `actions/setup-node@v4` download access) is available on the host.
+5. Verify via **Actions → Update RFC 10023 Adoption Data → Run workflow** (`source: forsaledns`).
+
+### Future Alternative: Official ForSaleDNS CI Allowlisting
+As a long-term alternative without a self-hosted runner, a buyer or operator may request official API/CI access or IP allowlisting from the operators of `forsaledns.net`. Only once an actual test run on `ubuntu-latest` succeeds with `HTTP 200` should `jobs.forsaledns.runs-on` be switched to `ubuntu-latest`.
 
 ---
 
