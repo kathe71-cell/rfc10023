@@ -1,61 +1,135 @@
 import { describe, it, expect } from 'vitest';
 import {
   prepareAdoptionChartData,
+  computeDynamicYScale,
   formatYAxisCompact,
   ChartSeriesKey,
+  ForSaleDnsPointData,
 } from '../src/utils/chartScaling';
 import { ADOPTION_HISTORY, ADOPTION_HISTORY_FORSALEDNS } from '../src/data/ecosystem';
 
-describe('GSC Modernization Regression Tests', () => {
-  const fsPoints = ADOPTION_HISTORY_FORSALEDNS;
-  const dmPoints = ADOPTION_HISTORY.filter((p) => p.date >= '2026-10-03');
+/**
+ * Deterministic 30-day fixture with clearly separated series ranges so that
+ * UI/chart scaling & slicing tests verify isolation independently of live
+ * mutable monitoring JSON growth.
+ */
+function buildDeterministicFixture(): {
+  fsPoints: ForSaleDnsPointData[];
+  dmPoints: Array<{ date: string; source: string; value: number }>;
+} {
+  const fsPoints: ForSaleDnsPointData[] = [];
+  const dmPoints: Array<{ date: string; source: string; value: number }> = [];
 
-  describe('Series Toggle & Dynamic Y-Scale', () => {
+  for (let day = 1; day <= 30; day++) {
+    const date = `2026-10-${String(day).padStart(2, '0')}`;
+    const step = day - 1;
+    fsPoints.push({
+      date,
+      activeListings: 750_000 + step * 4_500, // 750,000 .. 880,500
+      conformant: 600_000 + step * 4_000, // 600,000 .. 716,000
+      priced: 400_000 + step * 4_000, // 400,000 .. 516,000
+      dnssec: 165_000 + step * 100,
+      inventoryCompleted: 343_818_996,
+      inventoryTotal: 343_818_996,
+      baselineComplete: false,
+      sweepComplete: true,
+    });
+    dmPoints.push({
+      date,
+      source: 'domainsMonitor',
+      value: 1_450_000 + step * 7_000, // 1,450,000 .. 1,653,000
+    });
+  }
+
+  // Add one extra trailing Domains Monitor date to test natural unequal timelines
+  dmPoints.push({
+    date: '2026-10-31',
+    source: 'domainsMonitor',
+    value: 1_660_000,
+  });
+
+  return { fsPoints, dmPoints };
+}
+
+describe('GSC Modernization Regression Tests', () => {
+  const { fsPoints: fixtureFsPoints, dmPoints: fixtureDmPoints } = buildDeterministicFixture();
+
+  describe('Series Toggle & Dynamic Y-Scale (Deterministic Fixture)', () => {
     it('scales solely to ForSaleDNS when only forSale series is active', () => {
       const activeSeries = new Set<ChartSeriesKey>(['forSale']);
-      const data = prepareAdoptionChartData(fsPoints, dmPoints, { activeSeries });
+      const data = prepareAdoptionChartData(fixtureFsPoints, fixtureDmPoints, { activeSeries });
 
-      const fsMax = Math.max(...fsPoints.map((p) => p.activeListings));
-      const fsMin = Math.min(...fsPoints.map((p) => p.activeListings));
+      const fsMax = Math.max(...fixtureFsPoints.map((p) => p.activeListings));
+      const fsMin = Math.min(...fixtureFsPoints.map((p) => p.activeListings));
+      const dmMin = Math.min(...fixtureDmPoints.map((p) => p.value));
 
-      // Scale maxY must accommodate fsMax but not jump to Domains Monitor scale (which is ~1.5M+)
+      // Scale must strictly reflect ForSaleDNS activeListings and ignore Domains Monitor (1.45M+)
+      expect(data.scale.maxObserved).toBe(fsMax);
+      expect(data.scale.minObserved).toBe(fsMin);
       expect(data.scale.maxY).toBeGreaterThanOrEqual(fsMax);
-      expect(data.scale.maxY).toBeLessThan(1000000);
+      expect(data.scale.maxY).toBeLessThan(dmMin);
       expect(data.scale.minY).toBeLessThanOrEqual(fsMin);
       expect(data.fsCompletePointsString).not.toBe('');
     });
 
     it('scales solely to Domains Monitor when only domainsMonitor series is active', () => {
       const activeSeries = new Set<ChartSeriesKey>(['domainsMonitor']);
-      const data = prepareAdoptionChartData(fsPoints, dmPoints, { activeSeries });
+      const data = prepareAdoptionChartData(fixtureFsPoints, fixtureDmPoints, { activeSeries });
 
-      const dmMax = Math.max(...dmPoints.map((p) => p.value));
-      const dmMin = Math.min(...dmPoints.map((p) => p.value));
+      const fsMax = Math.max(...fixtureFsPoints.map((p) => p.activeListings));
+      const dmMax = Math.max(...fixtureDmPoints.map((p) => p.value));
+      const dmMin = Math.min(...fixtureDmPoints.map((p) => p.value));
 
+      // Scale must strictly reflect Domains Monitor and not be pulled down to ForSaleDNS
+      expect(data.scale.maxObserved).toBe(dmMax);
+      expect(data.scale.minObserved).toBe(dmMin);
       expect(data.scale.maxY).toBeGreaterThanOrEqual(dmMax);
       expect(data.scale.minY).toBeLessThanOrEqual(dmMin);
+      expect(data.scale.minY).toBeGreaterThan(fsMax);
       expect(data.dmOverlayLine).not.toBe('');
     });
 
     it('scales jointly when both forSale and domainsMonitor are active', () => {
       const activeSeries = new Set<ChartSeriesKey>(['forSale', 'domainsMonitor']);
-      const data = prepareAdoptionChartData(fsPoints, dmPoints, { activeSeries });
+      const data = prepareAdoptionChartData(fixtureFsPoints, fixtureDmPoints, { activeSeries });
 
-      const dmMax = Math.max(...dmPoints.map((p) => p.value));
-      const fsMin = Math.min(...fsPoints.map((p) => p.activeListings));
+      const dmMax = Math.max(...fixtureDmPoints.map((p) => p.value));
+      const fsMin = Math.min(...fixtureFsPoints.map((p) => p.activeListings));
 
+      expect(data.scale.maxObserved).toBe(dmMax);
+      expect(data.scale.minObserved).toBe(fsMin);
       expect(data.scale.maxY).toBeGreaterThanOrEqual(dmMax);
       expect(data.scale.minY).toBeLessThanOrEqual(fsMin);
     });
 
-    it('scales strictly to secondary metric conformant or priced when active', () => {
+    it('scales strictly to secondary metric priced when active', () => {
       const activeSeries = new Set<ChartSeriesKey>(['priced']);
-      const data = prepareAdoptionChartData(fsPoints, dmPoints, { activeSeries });
+      const data = prepareAdoptionChartData(fixtureFsPoints, fixtureDmPoints, { activeSeries });
 
-      const pricedMax = Math.max(...fsPoints.map((p) => p.priced));
+      const pricedMax = Math.max(...fixtureFsPoints.map((p) => p.priced));
+      const pricedMin = Math.min(...fixtureFsPoints.map((p) => p.priced));
+      const fsMin = Math.min(...fixtureFsPoints.map((p) => p.activeListings));
+
+      expect(data.scale.maxObserved).toBe(pricedMax);
+      expect(data.scale.minObserved).toBe(pricedMin);
       expect(data.scale.maxY).toBeGreaterThanOrEqual(pricedMax);
-      expect(data.scale.maxY).toBeLessThan(700000); // Much smaller than full activeListings (~873k) or DM (~1.6M+)
+      expect(data.scale.maxY).toBeLessThan(fsMin);
       expect(data.fsPricedPointsString).not.toBe('');
+    });
+
+    it('scales strictly to secondary metric conformant when active', () => {
+      const activeSeries = new Set<ChartSeriesKey>(['conformant']);
+      const data = prepareAdoptionChartData(fixtureFsPoints, fixtureDmPoints, { activeSeries });
+
+      const conformantMax = Math.max(...fixtureFsPoints.map((p) => p.conformant));
+      const conformantMin = Math.min(...fixtureFsPoints.map((p) => p.conformant));
+      const fsMax = Math.max(...fixtureFsPoints.map((p) => p.activeListings));
+
+      expect(data.scale.maxObserved).toBe(conformantMax);
+      expect(data.scale.minObserved).toBe(conformantMin);
+      expect(data.scale.maxY).toBeGreaterThanOrEqual(conformantMax);
+      expect(data.scale.maxY).toBeLessThan(fsMax);
+      expect(data.fsConformantPointsString).not.toBe('');
     });
   });
 
@@ -79,41 +153,97 @@ describe('GSC Modernization Regression Tests', () => {
     });
   });
 
-  describe('Time Range Filtering & True Calendar Points', () => {
+  describe('Time Range Filtering & True Calendar Points (Deterministic Fixture)', () => {
     it('slices cleanly to 7 days without creating artificial data points', () => {
-      const last7 = fsPoints.slice(-7);
+      const last7 = fixtureFsPoints.slice(-7);
       expect(last7.length).toBe(7);
 
       const activeSeries = new Set<ChartSeriesKey>(['forSale']);
-      const data = prepareAdoptionChartData(last7, dmPoints, { activeSeries });
+      const data = prepareAdoptionChartData(last7, fixtureDmPoints, { activeSeries });
 
       expect(data.chartDates.length).toBeGreaterThanOrEqual(7);
       expect(data.fsAllPoints.length).toBe(7);
     });
 
     it('slices cleanly to 28 days without data corruption', () => {
-      const last28 = fsPoints.slice(-28);
+      const last28 = fixtureFsPoints.slice(-28);
       expect(last28.length).toBe(28);
 
       const activeSeries = new Set<ChartSeriesKey>(['forSale']);
-      const data = prepareAdoptionChartData(last28, dmPoints, { activeSeries });
+      const data = prepareAdoptionChartData(last28, fixtureDmPoints, { activeSeries });
 
       expect(data.fsAllPoints.length).toBe(28);
     });
 
     it('preserves natural timeline when one series terminates earlier without carry-forward or fake 0', () => {
-      const data = prepareAdoptionChartData(fsPoints, dmPoints);
-      // Both lines exist independently
-      expect(data.fsAllPoints.length).toBe(fsPoints.length);
-      expect(data.dmOverlayPoints.length).toBe(dmPoints.length);
+      const data = prepareAdoptionChartData(fixtureFsPoints, fixtureDmPoints);
+      expect(data.fsAllPoints.length).toBe(fixtureFsPoints.length);
+      expect(data.dmOverlayPoints.length).toBe(fixtureDmPoints.length);
+      expect(data.isDmExtendingPastForSale).toBe(true);
 
-      // Verify no point has activeListings = 0 or synthetic carry-forward
       data.fsAllPoints.forEach((pt) => {
         expect(pt.activeListings).toBeGreaterThan(0);
       });
       data.dmOverlayPoints.forEach((pt) => {
         expect(pt.value).toBeGreaterThan(0);
       });
+    });
+  });
+
+  describe('Real Monitoring Dataset Structural & Scaling Integrity', () => {
+    const liveFsPoints = ADOPTION_HISTORY_FORSALEDNS;
+    const liveDmPoints = ADOPTION_HISTORY.filter((p) => p.date >= '2026-10-03');
+
+    it('enforces structural invariants across all live ForSaleDNS and Domains Monitor observations', () => {
+      expect(liveFsPoints.length).toBeGreaterThan(0);
+      expect(liveDmPoints.length).toBeGreaterThan(0);
+
+      for (const pt of liveFsPoints) {
+        expect(pt.activeListings).toBeGreaterThan(0);
+        expect(pt.conformant).toBeGreaterThanOrEqual(0);
+        expect(pt.priced).toBeGreaterThanOrEqual(0);
+        expect(pt.conformant).toBeLessThanOrEqual(pt.activeListings);
+        expect(pt.priced).toBeLessThanOrEqual(pt.activeListings);
+      }
+
+      for (const pt of liveDmPoints) {
+        expect(pt.value).toBeGreaterThan(0);
+      }
+    });
+
+    it('computes exact isolated dynamic Y-scales for live ForSaleDNS and priced series without cross-series leakage', () => {
+      const fsOnly = prepareAdoptionChartData(liveFsPoints, liveDmPoints, {
+        activeSeries: new Set<ChartSeriesKey>(['forSale']),
+      });
+      const expectedFsScale = computeDynamicYScale(
+        liveFsPoints.map((p) => p.activeListings),
+        { minPaddingRatio: 0.02, rangePaddingRatio: 0.15, gridLineCount: 3 }
+      );
+      expect(fsOnly.scale).toEqual(expectedFsScale);
+      expect(fsOnly.fsCompletePointsString).not.toBe('');
+
+      const pricedOnly = prepareAdoptionChartData(liveFsPoints, liveDmPoints, {
+        activeSeries: new Set<ChartSeriesKey>(['priced']),
+      });
+      const expectedPricedScale = computeDynamicYScale(
+        liveFsPoints.map((p) => p.priced),
+        { minPaddingRatio: 0.02, rangePaddingRatio: 0.15, gridLineCount: 3 }
+      );
+      expect(pricedOnly.scale).toEqual(expectedPricedScale);
+      expect(pricedOnly.scale.maxObserved).toBeLessThanOrEqual(fsOnly.scale.maxObserved);
+      expect(pricedOnly.fsPricedPointsString).not.toBe('');
+    });
+
+    it('preserves natural timeline on live monitoring series without synthetic carry-forward or fake zeros', () => {
+      const data = prepareAdoptionChartData(liveFsPoints, liveDmPoints);
+      expect(data.fsAllPoints.length).toBe(liveFsPoints.length);
+      expect(data.dmOverlayPoints.length).toBe(liveDmPoints.length);
+      expect(data.scale.maxY).toBeGreaterThanOrEqual(
+        Math.max(
+          ...liveFsPoints.map((p) => p.activeListings),
+          ...liveDmPoints.map((p) => p.value)
+        )
+      );
     });
   });
 });
