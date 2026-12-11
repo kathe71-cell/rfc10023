@@ -13,8 +13,16 @@ The GitHub Actions workflow [`.github/workflows/update-adoption.yml`](../.github
 | `domains-monitor` | `ubuntu-latest` | `0 5 * * *` (daily 05:00 UTC) | `node --dns-result-order=ipv4first scripts/update-adoption.mjs --source domains-monitor` |
 | `forsaledns` | `ubuntu-latest` | `30 13 * * *` (daily 13:30 UTC) | `node --dns-result-order=ipv4first scripts/update-adoption.mjs --source forsaledns` |
 
-### Historical Note (Self-Hosted Runner)
-Previously, the `forsaledns` job was configured with `runs-on: [self-hosted, macOS, rfc10023]` because `forsaledns.net` temporarily enforced Cloudflare bot challenges against GitHub-hosted datacenter IPs (October 2026). The underlying scripts (`scripts/update-adoption.mjs` and `scripts/import-forsaledns-history.mjs`) use only standard Node.js APIs (`node:fs`, `node:path`, `node:url`, `globalThis.fetch`) and have **no macOS-specific dependencies**. Migrating back to `ubuntu-latest` removes the dependency on an always-on local Mac runner for project handover.
+### Historical Note & Verified Cloudflare Blocker (ForSaleDNS)
+Previously, the `forsaledns` job used `runs-on: [self-hosted, macOS, rfc10023]` because `forsaledns.net` enforced Cloudflare bot challenges against GitHub-hosted datacenter IPs (October 2026). The underlying scripts (`scripts/update-adoption.mjs` and `scripts/import-forsaledns-history.mjs`) use only standard Node.js APIs (`node:fs`, `node:path`, `node:url`, `globalThis.fetch`) and have **no macOS-specific dependencies**.
+
+On `2026-12-11`, migrating `forsaledns` to `ubuntu-latest` was verified live on GitHub Actions (Run `48790042687`, Job `150000393273`):
+- **Result**: `https://forsaledns.net/api/v1/adoption-history` still returns **`HTTP 403 Forbidden`** with `server=cloudflare` and `cf-mitigated=challenge` (`<title>Just a moment...</title>`) for GitHub-hosted runner IPs.
+- **Why `ubuntu-latest` is kept for handover**: Keeping `ubuntu-latest` removes the dependency on an offline personal Mac runner (which previously left runs `queued` for up to 24 hours inside the `update-adoption` concurrency group). On `ubuntu-latest`, the job fails fast (~10 s) with a structured warning annotation, leaves all existing ForSaleDNS data and timestamps intact, and never interferes with the daily `domains-monitor` job.
+- **Options for a new owner**:
+  1. Request API/CI allowlisting from ForSaleDNS (`forsaledns.net`) so `ubuntu-latest` succeeds automatically without workflow changes.
+  2. Run `node scripts/update-adoption.mjs --source forsaledns` manually from a non-challenged environment when updating ForSaleDNS snapshots.
+  3. Optionally register your own self-hosted runner and point `jobs.forsaledns.runs-on` to it if unattended residential-IP polling is desired.
 
 ---
 
