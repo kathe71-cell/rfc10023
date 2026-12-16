@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-12-16T00:48:37.134Z",
+  "lastUpdated": "2026-12-16T15:41:30.569Z",
   "sources": {
     "domainsMonitor": {
       "source": "Domains Monitor",
@@ -10,8 +10,8 @@
       "label": "Domains with detected _for-sale record (full dataset)",
       "labelDe": "Erkannte Domains mit _for-sale Record (Vollständiger Datensatz)",
       "sourceUrl": "https://domains-monitor.com/for-sale-domains/",
-      "lastSuccessfulFetch": "2026-12-16T00:48:37.134Z",
-      "fetchedAt": "2026-12-16T00:48:37.134Z",
+      "lastSuccessfulFetch": "2026-12-16T15:41:30.569Z",
+      "fetchedAt": "2026-12-16T15:41:30.569Z",
       "mode": "automatic"
     }
   },
