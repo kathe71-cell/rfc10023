@@ -323,6 +323,13 @@ export default function EcosystemPage() {
     [forSalePoints]
   );
   const latestForSale = forSalePoints[forSalePoints.length - 1] || null;
+  const latestDetailedForSale = useMemo(() => {
+    for (let i = forSalePoints.length - 1; i >= 0; i--) {
+      if (forSalePoints[i].sourceEndpoint !== 'stats') return forSalePoints[i];
+    }
+    return latestForSale;
+  }, [forSalePoints, latestForSale]);
+  const isUsingStatsFallback = latestForSale?.sourceEndpoint === 'stats';
   const fullSweepDays = completeSweepPoints.length;
   const forSaleSnapshotDate = latestForSale?.date || FORSALEDNS_META?.latestSnapshotDate || '2026-09-25';
   const forSaleFetchTimestamp = FORSALEDNS_META?.lastSuccessfulFetch || '2026-09-25T05:24:31Z';
@@ -903,8 +910,8 @@ export default function EcosystemPage() {
               {/* Card 2: RFC-10023-konform */}
               {(() => {
                 const isActive = activeSeries.has('conformant');
-                const conformantCount = latestForSale?.conformant ?? 0;
-                const totalListings = latestForSale?.activeListings ?? 1;
+                const conformantCount = latestDetailedForSale?.conformant ?? 0;
+                const totalListings = latestDetailedForSale?.activeListings ?? 1;
                 const conformantPct = ((conformantCount / totalListings) * 100).toFixed(1);
                 return (
                   <button
@@ -935,6 +942,9 @@ export default function EcosystemPage() {
                     </div>
                     <div className="text-[11px] font-mono text-slate-500 mt-1">
                       {isEn ? `${conformantPct}% valid` : `${conformantPct.replace('.', ',')} % valide`}
+                      {isUsingStatsFallback && latestDetailedForSale
+                        ? ` · ${formatChartAxisDate(latestDetailedForSale.date, isEn)}`
+                        : ''}
                     </div>
                   </button>
                 );
@@ -943,8 +953,8 @@ export default function EcosystemPage() {
               {/* Card 3: Mit Preisangabe */}
               {(() => {
                 const isActive = activeSeries.has('priced');
-                const pricedCount = latestForSale?.priced ?? 0;
-                const totalListings = latestForSale?.activeListings ?? 1;
+                const pricedCount = latestDetailedForSale?.priced ?? 0;
+                const totalListings = latestDetailedForSale?.activeListings ?? 1;
                 const pricedPct = ((pricedCount / totalListings) * 100).toFixed(1);
                 return (
                   <button
@@ -975,6 +985,9 @@ export default function EcosystemPage() {
                     </div>
                     <div className="text-[11px] font-mono text-slate-500 mt-1">
                       {isEn ? `${pricedPct}% with fixed price` : `${pricedPct.replace('.', ',')} % mit Festpreis`}
+                      {isUsingStatsFallback && latestDetailedForSale
+                        ? ` · ${formatChartAxisDate(latestDetailedForSale.date, isEn)}`
+                        : ''}
                     </div>
                   </button>
                 );
@@ -1018,6 +1031,18 @@ export default function EcosystemPage() {
               })()}
             </div>
           </div>
+
+          {/* Transparent note when ForSaleDNS live /api/v1/stats supplements a lagging /api/v1/adoption-history */}
+          {isUsingStatsFallback && latestDetailedForSale && latestForSale && (
+            <div className="p-3.5 rounded-xl bg-slate-100/90 border border-slate-200 text-xs text-slate-700 leading-relaxed flex items-start gap-2.5">
+              <Info className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              <p>
+                {isEn
+                  ? `ForSaleDNS live continuation: The /api/v1/adoption-history endpoint published its last detailed breakdown on ${formatFullDate(latestDetailedForSale.date, true)}. Subsequent active-listing totals (latest: ${latestForSale.activeListings.toLocaleString('en-US')} on ${formatFullDate(latestForSale.date, true)}) are recorded daily from the official GET /api/v1/stats endpoint.`
+                  : `ForSaleDNS Live-Fortführung: Der Endpunkt /api/v1/adoption-history hat seinen letzten Detail-Snapshot am ${formatFullDate(latestDetailedForSale.date, false)} veröffentlicht. Aktuelle Gesamtwerte aktiver Listings (zuletzt ${latestForSale.activeListings.toLocaleString('de-DE')} am ${formatFullDate(latestForSale.date, false)}) werden täglich aus dem offiziellen Endpunkt GET /api/v1/stats fortgeschrieben.`}
+              </p>
+            </div>
+          )}
 
           {/* Upstream stagnation transparency notice when ForSaleDNS has not published a new daily snapshot */}
           {isForSaleStagnating && (
@@ -1090,15 +1115,21 @@ export default function EcosystemPage() {
                     </span>
 
                     {displayDetails ? (
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                          displayDetails.sweepComplete
-                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                            : 'bg-amber-950 text-amber-300 border border-amber-800'
-                        }`}
-                      >
-                        {displayDetails.sweepBadge}
-                      </span>
+                      inspectedDate && fsPointByDate.get(inspectedDate)?.sourceEndpoint === 'stats' ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-sky-950 text-sky-300 border border-sky-800">
+                          {isEn ? 'Live Stats (/api/v1/stats)' : 'Live-Stats (/api/v1/stats)'}
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                            displayDetails.sweepComplete
+                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                              : 'bg-amber-950 text-amber-300 border border-amber-800'
+                          }`}
+                        >
+                          {displayDetails.sweepBadge}
+                        </span>
+                      )
                     ) : (
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800">
                         {isEn ? 'Domains Monitor only' : 'Nur Domains Monitor'}
@@ -1206,13 +1237,18 @@ export default function EcosystemPage() {
                 </div>
 
                 {/* Secondary Metrics 4-column grid */}
+                {(() => {
+                  const hasDetailedMetrics =
+                    Boolean(displayDetails) &&
+                    !(inspectedDate && fsPointByDate.get(inspectedDate)?.sourceEndpoint === 'stats');
+                  return (
                 <div className="pt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
                   <div className="flex flex-col">
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider">
                       {isEn ? 'RFC-10023 Conformant' : 'RFC-10023-konform'}
                     </span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails ? (
+                      {hasDetailedMetrics && displayDetails ? (
                         <>
                           {displayDetails.conformantFormatted}{' '}
                           <span className="text-emerald-400 text-[10px] font-semibold">({displayDetails.conformantPct})</span>
@@ -1226,7 +1262,7 @@ export default function EcosystemPage() {
                   <div className="flex flex-col">
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider">DNSSEC</span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails ? (
+                      {hasDetailedMetrics && displayDetails ? (
                         <>
                           {displayDetails.dnssecFormatted}{' '}
                           <span className="text-slate-400 text-[10px]">({displayDetails.dnssecPct})</span>
@@ -1242,7 +1278,7 @@ export default function EcosystemPage() {
                       {isEn ? 'With Price' : 'Mit Festpreis'}
                     </span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails ? (
+                      {hasDetailedMetrics && displayDetails ? (
                         <>
                           {displayDetails.pricedFormatted}{' '}
                           <span className="text-slate-400 text-[10px]">({displayDetails.pricedPct})</span>
@@ -1271,6 +1307,8 @@ export default function EcosystemPage() {
                     </span>
                   </div>
                 </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -1925,23 +1963,23 @@ export default function EcosystemPage() {
                   fetchedAt: forSaleFetchTimestamp,
                 })
               : [];
-            const fsDetails: Tile[] = fsLast
+            const fsDetails: Tile[] = latestDetailedForSale
               ? [
                   {
                     label: isEn ? 'RFC 10023 conformant' : 'RFC-10023-konform',
-                    value: fsLast.conformant.toLocaleString(loc),
+                    value: latestDetailedForSale.conformant.toLocaleString(loc),
                     valueClass: 'text-emerald-800',
-                    sub: `${pct((fsLast.conformant / fsLast.activeListings) * 100)} ${isEn ? 'valid' : 'valide'}`,
+                    sub: `${pct((latestDetailedForSale.conformant / latestDetailedForSale.activeListings) * 100)} ${isEn ? 'valid' : 'valide'}${isUsingStatsFallback ? ` · ${formatChartAxisDate(latestDetailedForSale.date, isEn)}` : ''}`,
                   },
                   {
                     label: isEn ? 'DNSSEC signed' : 'Mit DNSSEC',
-                    value: fsLast.dnssec.toLocaleString(loc),
-                    sub: `${pct((fsLast.dnssec / fsLast.activeListings) * 100)} ${isEn ? 'signed' : 'signiert'}`,
+                    value: latestDetailedForSale.dnssec.toLocaleString(loc),
+                    sub: `${pct((latestDetailedForSale.dnssec / latestDetailedForSale.activeListings) * 100)} ${isEn ? 'signed' : 'signiert'}${isUsingStatsFallback ? ` · ${formatChartAxisDate(latestDetailedForSale.date, isEn)}` : ''}`,
                   },
                   {
                     label: isEn ? 'With price' : 'Mit Preisangabe',
-                    value: fsLast.priced.toLocaleString(loc),
-                    sub: `${pct((fsLast.priced / fsLast.activeListings) * 100)} ${isEn ? 'with fixed price' : 'mit Festpreis'}`,
+                    value: latestDetailedForSale.priced.toLocaleString(loc),
+                    sub: `${pct((latestDetailedForSale.priced / latestDetailedForSale.activeListings) * 100)} ${isEn ? 'with fixed price' : 'mit Festpreis'}${isUsingStatsFallback ? ` · ${formatChartAxisDate(latestDetailedForSale.date, isEn)}` : ''}`,
                   },
                   {
                     label: isEn ? 'Scan scope' : 'Scan-Umfang',

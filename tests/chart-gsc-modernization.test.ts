@@ -228,8 +228,9 @@ describe('GSC Modernization Regression Tests', () => {
       const pricedOnly = prepareAdoptionChartData(liveFsPoints, liveDmPoints, {
         activeSeries: new Set<ChartSeriesKey>(['priced']),
       });
+      const detailedLiveFs = liveFsPoints.filter((p) => p.sourceEndpoint !== 'stats');
       const expectedPricedScale = computeDynamicYScale(
-        liveFsPoints.map((p) => p.priced),
+        detailedLiveFs.map((p) => p.priced),
         { minPaddingRatio: 0.02, rangePaddingRatio: 0.15, gridLineCount: 3 }
       );
       expect(pricedOnly.scale).toEqual(expectedPricedScale);

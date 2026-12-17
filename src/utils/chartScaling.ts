@@ -121,6 +121,7 @@ export interface ForSaleDnsPointData {
   inventoryTotal: number;
   baselineComplete: boolean;
   sweepComplete: boolean;
+  sourceEndpoint?: 'adoption-history' | 'stats';
 }
 
 export interface PointDetailStats {
@@ -379,15 +380,16 @@ export function prepareAdoptionChartData(
   chartDates.forEach((d, i) => chartDateIndex.set(d, i));
 
   // 2. Scale covering ONLY observed values from currently active series
+  const detailedForSalePoints = forSalePoints.filter((p) => p.sourceEndpoint !== 'stats');
   const allValues: number[] = [];
   if (activeSeriesSet.has('forSale')) {
     allValues.push(...forSalePoints.map((p) => p.activeListings));
   }
   if (activeSeriesSet.has('conformant')) {
-    allValues.push(...forSalePoints.map((p) => p.conformant));
+    allValues.push(...detailedForSalePoints.map((p) => p.conformant));
   }
   if (activeSeriesSet.has('priced')) {
-    allValues.push(...forSalePoints.map((p) => p.priced));
+    allValues.push(...detailedForSalePoints.map((p) => p.priced));
   }
   if (activeSeriesSet.has('domainsMonitor')) {
     allValues.push(...dmPoints.map((p) => p.value));
@@ -444,12 +446,13 @@ export function prepareAdoptionChartData(
   const firstComplete = fsAllPoints.findIndex((p) => p.sweepComplete);
   const fsPartialPointsString = firstComplete > 0 ? fsAllPoints.slice(0, firstComplete + 1).map((p) => `${p.x},${p.y}`).join(' ') : '';
 
-  const fsConformantPointsString = fsAllPoints.length >= 2
-    ? fsAllPoints.map((p) => `${p.x},${calculateSvgY(p.conformant, scale, svgHeight, paddingY).toFixed(1)}`).join(' ')
+  const fsDetailedAllPoints = fsAllPoints.filter((p) => p.sourceEndpoint !== 'stats');
+  const fsConformantPointsString = fsDetailedAllPoints.length >= 2
+    ? fsDetailedAllPoints.map((p) => `${p.x},${calculateSvgY(p.conformant, scale, svgHeight, paddingY).toFixed(1)}`).join(' ')
     : '';
 
-  const fsPricedPointsString = fsAllPoints.length >= 2
-    ? fsAllPoints.map((p) => `${p.x},${calculateSvgY(p.priced, scale, svgHeight, paddingY).toFixed(1)}`).join(' ')
+  const fsPricedPointsString = fsDetailedAllPoints.length >= 2
+    ? fsDetailedAllPoints.map((p) => `${p.x},${calculateSvgY(p.priced, scale, svgHeight, paddingY).toFixed(1)}`).join(' ')
     : '';
 
   const dmOverlayLine = dmOverlayPoints.length >= 2 ? dmOverlayPoints.map((p) => `${p.x},${p.y}`).join(' ') : '';

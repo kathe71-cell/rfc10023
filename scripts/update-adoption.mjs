@@ -374,7 +374,7 @@ export async function main(argv = process.argv) {
     console.log('\n--- Checking ForSaleDNS Adoption History ---');
     try {
       const { updateForSaleDnsHistory, applyForSaleDnsUpdate, FORSALEDNS_FILE } = await import('./import-forsaledns-history.mjs');
-      const forSaleResult = await updateForSaleDnsHistory();
+      const forSaleResult = await updateForSaleDnsHistory({ includeStatsFallback: true });
       forSaleResult.logs.forEach((log) => console.log(log));
 
       const currentAdoption = JSON.parse(fs.readFileSync(CURRENT_FILE, 'utf-8'));

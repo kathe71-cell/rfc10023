@@ -21,6 +21,7 @@ const projectRoot = path.resolve(__dirname, '..');
 export const FORSALEDNS_FILE = path.join(projectRoot, 'data', 'adoption-history-forsaledns.json');
 export const CURRENT_FILE = path.join(projectRoot, 'data', 'adoption-current.json');
 export const FORSALEDNS_API_URL = 'https://forsaledns.net/api/v1/adoption-history';
+export const FORSALEDNS_STATS_URL = 'https://forsaledns.net/api/v1/stats';
 export const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36 (compatible; rfc10023-telemetry/1.0; +https://www.rfc10023.de)';
 
 /**
@@ -148,12 +149,51 @@ export function parseRetryAfter(value) {
 }
 
 /**
+ * Fetches current live counter from GET https://forsaledns.net/api/v1/stats.
+ * Used as an official fallback when /api/v1/adoption-history lags behind today.
+ * @param {object} [options]
+ * @returns {Promise<{ activeListings: number, newLast24Hours: number | null } | null>}
+ */
+export async function fetchForSaleDnsLiveStats(options = {}) {
+  const fetcher = options.fetcher || globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? 15000;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetcher(FORSALEDNS_STATS_URL, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        'Accept': 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json || typeof json.forSale !== 'number' || !Number.isFinite(json.forSale) || json.forSale <= 0) {
+      return null;
+    }
+    return {
+      activeListings: Math.round(json.forSale),
+      newLast24Hours: typeof json.newLast24Hours === 'number' ? json.newLast24Hours : null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
  * Fetches and processes ForSaleDNS adoption history.
  * @param {object} [options]
  * @param {Function} [options.fetcher]
  * @param {number} [options.maxAttempts]
  * @param {number} [options.retryDelayMs]
  * @param {number} [options.timeoutMs]
+ * @param {boolean} [options.includeStatsFallback]
+ * @param {string} [options.today]
  * @returns {Promise<{ data: Array<object>|null, changed: boolean, logs: string[], error?: string }>}
  */
 export async function updateForSaleDnsHistory(options = {}) {
@@ -252,6 +292,32 @@ export async function updateForSaleDnsHistory(options = {}) {
     return { data: null, changed: false, logs };
   }
 
+  // Optional official fallback: if /api/v1/adoption-history has no snapshot for today,
+  // fetch the live counter from GET /api/v1/stats so the active-listings timeline stays current.
+  const today = options.today || new Date().toISOString().slice(0, 10);
+  const lastHistoryEntry = cleanedEntries[cleanedEntries.length - 1];
+  if (options.includeStatsFallback && lastHistoryEntry && lastHistoryEntry.date < today) {
+    logs.push(`ℹ Adoption-history ends at ${lastHistoryEntry.date} (< ${today}). Querying official live stats (${FORSALEDNS_STATS_URL})...`);
+    const liveStats = await fetchForSaleDnsLiveStats({ fetcher, timeoutMs });
+    if (liveStats) {
+      cleanedEntries.push({
+        date: today,
+        activeListings: liveStats.activeListings,
+        conformant: 0,
+        priced: 0,
+        dnssec: 0,
+        inventoryCompleted: lastHistoryEntry.inventoryCompleted,
+        inventoryTotal: lastHistoryEntry.inventoryTotal,
+        baselineComplete: lastHistoryEntry.baselineComplete,
+        sweepComplete: true,
+        sourceEndpoint: 'stats',
+      });
+      logs.push(`✓ Appended live /api/v1/stats observation for ${today}: ${liveStats.activeListings} active listings.`);
+    } else {
+      logs.push(`⚠ Could not fetch live /api/v1/stats fallback. Keeping adoption-history snapshot (${lastHistoryEntry.date}).`);
+    }
+  }
+
   // Read existing file if present
   let existingEntries = [];
   if (fs.existsSync(FORSALEDNS_FILE)) {
@@ -287,7 +353,7 @@ async function main() {
   console.log('=== ForSaleDNS RFC 10023 Adoption Importer ===');
   console.log(`Time: ${new Date().toISOString()}`);
 
-  const result = await updateForSaleDnsHistory();
+  const result = await updateForSaleDnsHistory({ includeStatsFallback: true });
   result.logs.forEach((log) => console.log(log));
 
   let currentAdoption = {};

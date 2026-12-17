@@ -99,6 +99,7 @@ export interface ForSaleDnsHistoryEntry {
   inventoryTotal: number;
   baselineComplete: boolean;
   sweepComplete: boolean;
+  sourceEndpoint?: 'adoption-history' | 'stats';
 }
 
 export interface TimelineEntry {
