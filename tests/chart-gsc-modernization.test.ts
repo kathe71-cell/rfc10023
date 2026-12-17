@@ -3,6 +3,9 @@ import {
   prepareAdoptionChartData,
   computeDynamicYScale,
   formatYAxisCompact,
+  filterSeriesByTimeRange,
+  getVisibleXAxisTickIndices,
+  computeDaysBetween,
   ChartSeriesKey,
   ForSaleDnsPointData,
 } from '../src/utils/chartScaling';
@@ -244,6 +247,45 @@ describe('GSC Modernization Regression Tests', () => {
           ...liveDmPoints.map((p) => p.value)
         )
       );
+    });
+  });
+
+  describe('Calendar Window Filtering, X-Axis Ticks & Stagnation Detection', () => {
+    it('anchors 7d window on the latest active series date even when ForSaleDNS stagnates earlier', () => {
+      const fs = [
+        { date: '2026-11-15', activeListings: 1371413 },
+        { date: '2026-11-21', activeListings: 1405713 },
+      ];
+      const dm = [
+        { date: '2026-11-21', source: 'domainsMonitor', value: 1850000 },
+        { date: '2026-12-10', source: 'domainsMonitor', value: 1921030 },
+        { date: '2026-12-11', source: 'domainsMonitor', value: 1921386 },
+        { date: '2026-12-17', source: 'domainsMonitor', value: 1927913 },
+      ];
+
+      // Both active -> anchored on 2026-12-17, cutoff 2026-12-11
+      const both7d = filterSeriesByTimeRange(fs, dm, '7d', ['forSale', 'domainsMonitor']);
+      expect(both7d.dmPoints.map((p) => p.date)).toEqual(['2026-12-11', '2026-12-17']);
+      expect(both7d.forSalePoints).toEqual([]);
+
+      // Only ForSaleDNS active -> anchored on 2026-11-21, cutoff 2026-11-15
+      const fsOnly7d = filterSeriesByTimeRange(fs, dm, '7d', ['forSale']);
+      expect(fsOnly7d.forSalePoints.map((p) => p.date)).toEqual(['2026-11-15', '2026-11-21']);
+    });
+
+    it('computes non-overlapping X-axis tick indices that always include first and last', () => {
+      const ticks = getVisibleXAxisTickIndices(100, 6);
+      expect(ticks.has(0)).toBe(true);
+      expect(ticks.has(99)).toBe(true);
+      expect(ticks.size).toBeLessThanOrEqual(6);
+      // No tick immediately adjacent to the last index
+      expect(ticks.has(98)).toBe(false);
+      expect(ticks.has(97)).toBe(false);
+    });
+
+    it('computes exact calendar day gaps for upstream stagnation detection', () => {
+      expect(computeDaysBetween('2026-11-21', '2026-12-17')).toBe(26);
+      expect(computeDaysBetween('2026-12-17', '2026-12-17')).toBe(0);
     });
   });
 });

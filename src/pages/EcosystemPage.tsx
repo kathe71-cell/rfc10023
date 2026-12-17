@@ -45,7 +45,11 @@ import {
   computePointDetails,
   prepareAdoptionChartData,
   formatYAxisCompact,
+  computeDaysBetween,
+  filterSeriesByTimeRange,
+  getVisibleXAxisTickIndices,
   ChartSeriesKey,
+  ChartTimeRange,
 } from '../utils/chartScaling';
 
 function formatDisplayDate(dateStr: string, isEn: boolean): string {
@@ -369,7 +373,6 @@ export default function EcosystemPage() {
   }, [completeSweepPoints]);
 
   // Chart Interactive Controls State (GSC-inspired)
-  type ChartTimeRange = '7d' | '28d' | 'all';
   const [timeRange, setTimeRange] = useState<ChartTimeRange>('all');
   const [activeSeries, setActiveSeries] = useState<Set<ChartSeriesKey>>(
     new Set<ChartSeriesKey>(['forSale', 'domainsMonitor'])
@@ -390,23 +393,17 @@ export default function EcosystemPage() {
     });
   };
 
-  // Filter observation points according to selected time range without altering raw data
-  const filteredForSalePoints = useMemo(() => {
-    if (timeRange === 'all') return forSalePoints;
-    const days = timeRange === '7d' ? 7 : 28;
-    return forSalePoints.slice(-days);
-  }, [forSalePoints, timeRange]);
+  // Filter observation points to a true calendar window anchored on the latest active series date
+  const { forSalePoints: filteredForSalePoints, dmPoints: filteredDmFullPoints } = useMemo(
+    () => filterSeriesByTimeRange(forSalePoints, dmFullPoints, timeRange, activeSeries),
+    [forSalePoints, dmFullPoints, timeRange, activeSeries]
+  );
 
-  const filteredDmFullPoints = useMemo(() => {
-    if (timeRange === 'all') return dmFullPoints;
-    // Determine the cutoff date from the filtered ForSale series or latest available calendar date
-    const anchorDates = [
-      ...filteredForSalePoints.map((p) => p.date),
-      ...dmFullPoints.map((p) => p.date),
-    ].sort();
-    const minDate = filteredForSalePoints.length > 0 ? filteredForSalePoints[0].date : anchorDates[0];
-    return dmFullPoints.filter((p) => p.date >= minDate);
-  }, [dmFullPoints, filteredForSalePoints, timeRange]);
+  // Detect upstream ForSaleDNS snapshot stagnation (successful fetch, but no new daily snapshot published)
+  const fsFetchDate = forSaleFetchTimestamp ? forSaleFetchTimestamp.slice(0, 10) : '';
+  const fsReferenceDate = [fsFetchDate, latestDmDate].filter(Boolean).sort().pop() || '';
+  const fsStagnationDays = computeDaysBetween(forSaleSnapshotDate, fsReferenceDate);
+  const isForSaleStagnating = fsStagnationDays > 3;
 
   // ForSaleDNS SVG Chart coordinates
   const fsSvgWidth = 720;
@@ -439,13 +436,29 @@ export default function EcosystemPage() {
     fsConformantPointsString,
     fsPricedPointsString,
     dmOverlayLine,
-    isDmExtendingPastForSale,
   } = chartData;
 
-  const dmValueByDate = useMemo(
-    () => new Map(dmFullPoints.map((p) => [p.date, p.value] as [string, number])),
-    [dmFullPoints]
+  const fsPointByDate = useMemo(
+    () => new Map(fsAllPoints.map((p) => [p.date, p] as const)),
+    [fsAllPoints]
   );
+  const dmPointByDate = useMemo(
+    () => new Map(dmOverlayPoints.map((p) => [p.date, p] as const)),
+    [dmOverlayPoints]
+  );
+  const fsFullIndexByDate = useMemo(
+    () => new Map(forSalePoints.map((p, i) => [p.date, i] as const)),
+    [forSalePoints]
+  );
+  const visibleXAxisTicks = useMemo(
+    () => getVisibleXAxisTickIndices(chartDates.length, timeRange === '7d' ? 7 : 6),
+    [chartDates.length, timeRange]
+  );
+  const dmStandaloneTicks = useMemo(
+    () => getVisibleXAxisTickIndices(dmFullPoints.length, 6),
+    [dmFullPoints.length]
+  );
+
   const getDmDetails = (date: string) => {
     const idx = dmFullPoints.findIndex((p) => p.date === date);
     if (idx < 0) return null;
@@ -460,11 +473,19 @@ export default function EcosystemPage() {
     return { value, formatted: value.toLocaleString(loc), delta, deltaLabel };
   };
 
-  // Interactive point state (hover & selection)
-  const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
-  const [selectedPointIndex, setSelectedPointIndex] = useState<number | null>(null);
+  // Interactive point state (hover & selection) indexed across the unified chartDates timeline
+  const [hoveredDateIndex, setHoveredDateIndex] = useState<number | null>(null);
+  const [selectedDateIndex, setSelectedDateIndex] = useState<number | null>(null);
   const [hoveredDm, setHoveredDm] = useState(false);
   const [hoveredDmDate, setHoveredDmDate] = useState<string | null>(null);
+
+  // Reset pinned/hovered date when timeRange changes so indices never go out of bounds
+  useEffect(() => {
+    setSelectedDateIndex(null);
+    setHoveredDateIndex(null);
+    setHoveredDm(false);
+    setHoveredDmDate(null);
+  }, [timeRange]);
 
   // Interactive event marker state (hover & selection)
   const [hoveredEventDate, setHoveredEventDate] = useState<string | null>(null);
@@ -512,24 +533,44 @@ export default function EcosystemPage() {
     [chartEvents, activeEventDate]
   );
 
-  const activePointIndex = selectedPointIndex !== null ? selectedPointIndex : hoveredPointIndex;
-  const activePoint = activePointIndex !== null && fsAllPoints[activePointIndex] ? fsAllPoints[activePointIndex] : null;
+  const activeDateIndex =
+    selectedDateIndex !== null && selectedDateIndex < chartDates.length
+      ? selectedDateIndex
+      : hoveredDateIndex !== null && hoveredDateIndex < chartDates.length
+      ? hoveredDateIndex
+      : null;
+  const activeDate = activeDateIndex !== null ? chartDates[activeDateIndex] : null;
+  const activePoint = activeDate ? fsPointByDate.get(activeDate) ?? null : null;
+  const activeDmPoint = activeDate ? dmPointByDate.get(activeDate) ?? null : null;
+  const activeDateX = useMemo(() => {
+    if (activeDateIndex === null || chartDates.length === 0) return null;
+    const totalSpan = Math.max(1, chartDates.length - 1);
+    return Number((fsPaddingX + (activeDateIndex / totalSpan) * (fsSvgWidth - fsPaddingX * 2)).toFixed(1));
+  }, [activeDateIndex, chartDates.length]);
+
+  const inspectedDateIndex =
+    activeDateIndex !== null
+      ? activeDateIndex
+      : chartDates.length > 0
+      ? chartDates.length - 1
+      : null;
+  const inspectedDate = inspectedDateIndex !== null ? chartDates[inspectedDateIndex] : null;
 
   const activePointDetails = useMemo(() => {
     if (!activePoint) return null;
-    const prev = activePoint.idx > 0 ? filteredForSalePoints[activePoint.idx - 1] : null;
+    const fullIdx = fsFullIndexByDate.get(activePoint.date);
+    const prev = fullIdx !== undefined && fullIdx > 0 ? forSalePoints[fullIdx - 1] : null;
     return computePointDetails(activePoint, prev, isEn);
-  }, [activePoint, filteredForSalePoints, isEn]);
+  }, [activePoint, fsFullIndexByDate, forSalePoints, isEn]);
 
   const displayDetails = useMemo(() => {
-    if (activePointDetails) return activePointDetails;
-    if (filteredForSalePoints.length > 0) {
-      const last = filteredForSalePoints[filteredForSalePoints.length - 1];
-      const prev = filteredForSalePoints.length > 1 ? filteredForSalePoints[filteredForSalePoints.length - 2] : null;
-      return computePointDetails(last, prev, isEn);
-    }
-    return null;
-  }, [activePointDetails, filteredForSalePoints, isEn]);
+    if (!inspectedDate) return null;
+    const fsPt = fsPointByDate.get(inspectedDate) ?? null;
+    if (!fsPt) return null;
+    const fullIdx = fsFullIndexByDate.get(fsPt.date);
+    const prev = fullIdx !== undefined && fullIdx > 0 ? forSalePoints[fullIdx - 1] : null;
+    return computePointDetails(fsPt, prev, isEn);
+  }, [inspectedDate, fsPointByDate, fsFullIndexByDate, forSalePoints, isEn]);
 
   return (
     <div className="space-y-16 pb-16">
@@ -978,28 +1019,48 @@ export default function EcosystemPage() {
             </div>
           </div>
 
+          {/* Upstream stagnation transparency notice when ForSaleDNS has not published a new daily snapshot */}
+          {isForSaleStagnating && (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-300/80 text-xs text-amber-950 leading-relaxed flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold text-amber-950">
+                  {isEn
+                    ? `ForSaleDNS adoption-history snapshot unchanged since ${formatFullDate(forSaleSnapshotDate, true)}`
+                    : `ForSaleDNS Adoption-History-Datenstand unverändert seit dem ${formatFullDate(forSaleSnapshotDate, false)}`}
+                </p>
+                <p className="text-amber-900">
+                  {isEn
+                    ? `Our automated pipeline last checked the public ForSaleDNS API (/api/v1/adoption-history) successfully on ${formatFetchTimestamp(forSaleFetchTimestamp, true)}, but the upstream provider has not published any new daily observation since ${formatFullDate(forSaleSnapshotDate, true)} (${fsStagnationDays} days ago). To preserve data integrity, the green ForSaleDNS curve intentionally stops at its last verified snapshot and is never extrapolated. Domains Monitor continues updating daily (latest: ${formatFullDate(latestDmDate, true)}).`
+                    : `Unsere automatisierte Pipeline hat die öffentliche ForSaleDNS-API (/api/v1/adoption-history) zuletzt am ${formatFetchTimestamp(forSaleFetchTimestamp, false)} erfolgreich geprüft; die Quelle hat jedoch seit dem ${formatFullDate(forSaleSnapshotDate, false)} (vor ${fsStagnationDays} Tagen) keinen neuen Tagessnapshot veröffentlicht. Aus Gründen der Datenintegrität endet die grüne ForSaleDNS-Kurve bewusst am letzten verifizierten Messpunkt und wird nicht künstlich fortgeschrieben. Domains Monitor wird unabhängig davon täglich aktualisiert (Stand: ${formatFullDate(latestDmDate, false)}).`}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* SVG Chart for ForSaleDNS with Interactive Observation Points */}
           <div
             className="w-full bg-slate-50/70 p-4 sm:p-6 rounded-xl border border-slate-200"
             onClick={() => {
-              if (selectedPointIndex !== null) setSelectedPointIndex(null);
+              if (selectedDateIndex !== null) setSelectedDateIndex(null);
               if (selectedEventDate !== null) setSelectedEventDate(null);
             }}
           >
             {/* Interactive Telemetry Inspector Banner (Permanent, unclipped, 100% stable, zero layout shift) */}
-            {displayDetails && (
+            {inspectedDate && (
               <div className="mb-4 p-3.5 sm:p-4 rounded-xl bg-slate-900 text-white border border-slate-800 shadow-sm select-none min-h-[112px]">
                 <div className="flex flex-col gap-1.5 pb-2.5 border-b border-slate-800">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {/* Stepper buttons for day-by-day telemetry navigation */}
+                    {/* Stepper buttons for day-by-day telemetry navigation across the unified timeline */}
                     <div className="flex items-center gap-1 bg-slate-800 p-0.5 rounded-lg border border-slate-700">
                       <button
                         type="button"
-                        disabled={activePoint ? activePoint.idx === 0 : false}
+                        disabled={inspectedDateIndex === null || inspectedDateIndex <= 0}
                         onClick={(e) => {
                           e.stopPropagation();
-                          const currentIdx = activePoint ? activePoint.idx : fsAllPoints.length - 1;
-                          if (currentIdx > 0) setSelectedPointIndex(currentIdx - 1);
+                          if (inspectedDateIndex !== null && inspectedDateIndex > 0) {
+                            setSelectedDateIndex(inspectedDateIndex - 1);
+                          }
                         }}
                         className="p-1 rounded hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none transition-colors"
                         title={isEn ? 'Previous observation' : 'Vorheriger Messpunkt'}
@@ -1009,11 +1070,12 @@ export default function EcosystemPage() {
                       </button>
                       <button
                         type="button"
-                        disabled={activePoint ? activePoint.idx === fsAllPoints.length - 1 : true}
+                        disabled={inspectedDateIndex === null || inspectedDateIndex >= chartDates.length - 1}
                         onClick={(e) => {
                           e.stopPropagation();
-                          const currentIdx = activePoint ? activePoint.idx : fsAllPoints.length - 1;
-                          if (currentIdx < fsAllPoints.length - 1) setSelectedPointIndex(currentIdx + 1);
+                          if (inspectedDateIndex !== null && inspectedDateIndex < chartDates.length - 1) {
+                            setSelectedDateIndex(inspectedDateIndex + 1);
+                          }
                         }}
                         className="p-1 rounded hover:bg-slate-700 disabled:opacity-30 disabled:pointer-events-none transition-colors"
                         title={isEn ? 'Next observation' : 'Nächster Messpunkt'}
@@ -1024,27 +1086,33 @@ export default function EcosystemPage() {
                     </div>
 
                     <span className="font-mono font-bold text-sm text-white">
-                      {displayDetails.formattedDate}
+                      {formatFullDate(inspectedDate, isEn)}
                     </span>
 
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                        displayDetails.sweepComplete
-                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                          : 'bg-amber-950 text-amber-300 border border-amber-800'
-                      }`}
-                    >
-                      {displayDetails.sweepBadge}
-                    </span>
+                    {displayDetails ? (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                          displayDetails.sweepComplete
+                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                            : 'bg-amber-950 text-amber-300 border border-amber-800'
+                        }`}
+                      >
+                        {displayDetails.sweepBadge}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800">
+                        {isEn ? 'Domains Monitor only' : 'Nur Domains Monitor'}
+                      </span>
+                    )}
 
-                    {selectedPointIndex !== null ? (
+                    {selectedDateIndex !== null ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800">
                         <span>{isEn ? 'Pinned' : 'Fixiert'}</span>
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedPointIndex(null);
+                            setSelectedDateIndex(null);
                           }}
                           className="hover:text-white ml-0.5"
                           aria-label={isEn ? 'Unpin' : 'Lösen'}
@@ -1052,7 +1120,7 @@ export default function EcosystemPage() {
                           <X className="w-3 h-3" />
                         </button>
                       </span>
-                    ) : activePointIndex !== null ? (
+                    ) : activeDateIndex !== null ? (
                       <span className="text-[11px] font-mono text-slate-400">
                         {isEn ? '(Click to pin)' : '(Klick zum Fixieren)'}
                       </span>
@@ -1063,27 +1131,39 @@ export default function EcosystemPage() {
                     )}
                   </div>
 
-                  <div className="flex items-baseline gap-2 font-mono flex-wrap">
-                    <span className="text-xs text-slate-400">{isEn ? 'Active Listings:' : 'Aktive Listings:'}</span>
-                    <span className="text-lg font-extrabold text-white">
-                      {displayDetails.formattedActiveListings}
-                    </span>
-                    <span
-                      className={`text-xs font-semibold ${
-                        displayDetails.delta === null
-                          ? 'text-slate-400'
-                          : displayDetails.delta > 0
-                          ? 'text-emerald-400'
-                          : displayDetails.delta < 0
-                          ? 'text-rose-400'
-                          : 'text-slate-400'
-                      }`}
-                    >
-                      {displayDetails.deltaVsPreviousLabel}
-                    </span>
-                  </div>
+                  {displayDetails ? (
+                    <div className="flex items-baseline gap-2 font-mono flex-wrap">
+                      <span className="text-xs text-slate-400">{isEn ? 'ForSaleDNS Active Listings:' : 'ForSaleDNS Aktive Listings:'}</span>
+                      <span className="text-lg font-extrabold text-white">
+                        {displayDetails.formattedActiveListings}
+                      </span>
+                      <span
+                        className={`text-xs font-semibold ${
+                          displayDetails.delta === null
+                            ? 'text-slate-400'
+                            : displayDetails.delta > 0
+                            ? 'text-emerald-400'
+                            : displayDetails.delta < 0
+                            ? 'text-rose-400'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {displayDetails.deltaVsPreviousLabel}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-baseline gap-2 font-mono flex-wrap">
+                      <span className="text-xs text-slate-500">{isEn ? 'ForSaleDNS Active Listings:' : 'ForSaleDNS Aktive Listings:'}</span>
+                      <span className="text-lg font-extrabold text-slate-600">–</span>
+                      <span className="text-xs text-slate-500">
+                        {isEn
+                          ? `no ForSaleDNS snapshot on this date (last: ${formatFullDate(forSaleSnapshotDate, true)})`
+                          : `kein ForSaleDNS-Snapshot an diesem Datum (zuletzt: ${formatFullDate(forSaleSnapshotDate, false)})`}
+                      </span>
+                    </div>
+                  )}
                   {(() => {
-                    const dm = getDmDetails(displayDetails.date);
+                    const dm = getDmDetails(inspectedDate);
                     // Always render this row (placeholder when no DM value) so the inspector keeps a
                     // constant height – otherwise the chart below shifts while hovering and flickers.
                     if (!dm) {
@@ -1094,9 +1174,11 @@ export default function EcosystemPage() {
                           </span>
                           <span className="text-lg font-extrabold text-slate-600">–</span>
                           <span className="text-xs text-slate-500">
-                            {isEn
-                              ? `series starts ${formatFullDate(DM_FULL_DATASET_START, true)}`
-                              : `Messreihe ab ${formatFullDate(DM_FULL_DATASET_START, false)}`}
+                            {inspectedDate < DM_FULL_DATASET_START
+                              ? (isEn
+                                  ? `series starts ${formatFullDate(DM_FULL_DATASET_START, true)}`
+                                  : `Messreihe ab ${formatFullDate(DM_FULL_DATASET_START, false)}`)
+                              : (isEn ? 'no observation on this date' : 'kein Messpunkt an diesem Datum')}
                           </span>
                         </div>
                       );
@@ -1104,7 +1186,7 @@ export default function EcosystemPage() {
                     return (
                       <div
                         className={`flex items-baseline gap-2 font-mono flex-wrap rounded px-1 -mx-1 ${
-                          hoveredDm ? 'bg-indigo-950/80 ring-1 ring-indigo-700' : ''
+                          hoveredDm || !displayDetails ? 'bg-indigo-950/80 ring-1 ring-indigo-700' : ''
                         }`}
                       >
                         <span className="text-xs text-indigo-300">
@@ -1130,16 +1212,28 @@ export default function EcosystemPage() {
                       {isEn ? 'RFC-10023 Conformant' : 'RFC-10023-konform'}
                     </span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails.conformantFormatted}{' '}
-                      <span className="text-emerald-400 text-[10px] font-semibold">({displayDetails.conformantPct})</span>
+                      {displayDetails ? (
+                        <>
+                          {displayDetails.conformantFormatted}{' '}
+                          <span className="text-emerald-400 text-[10px] font-semibold">({displayDetails.conformantPct})</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">–</span>
+                      )}
                     </span>
                   </div>
 
                   <div className="flex flex-col">
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider">DNSSEC</span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails.dnssecFormatted}{' '}
-                      <span className="text-slate-400 text-[10px]">({displayDetails.dnssecPct})</span>
+                      {displayDetails ? (
+                        <>
+                          {displayDetails.dnssecFormatted}{' '}
+                          <span className="text-slate-400 text-[10px]">({displayDetails.dnssecPct})</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">–</span>
+                      )}
                     </span>
                   </div>
 
@@ -1148,8 +1242,14 @@ export default function EcosystemPage() {
                       {isEn ? 'With Price' : 'Mit Festpreis'}
                     </span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails.pricedFormatted}{' '}
-                      <span className="text-slate-400 text-[10px]">({displayDetails.pricedPct})</span>
+                      {displayDetails ? (
+                        <>
+                          {displayDetails.pricedFormatted}{' '}
+                          <span className="text-slate-400 text-[10px]">({displayDetails.pricedPct})</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">–</span>
+                      )}
                     </span>
                   </div>
 
@@ -1158,10 +1258,16 @@ export default function EcosystemPage() {
                       {isEn ? 'Observation Scope' : 'Messumfang'}
                     </span>
                     <span className="text-slate-200 font-bold mt-0.5">
-                      {displayDetails.sweepPct}{' '}
-                      <span className="text-slate-400 text-[10px]">
-                        ({displayDetails.sweepComplete ? (isEn ? 'Full sweep' : 'Vollständig') : (isEn ? 'Partial' : 'Teilscan')})
-                      </span>
+                      {displayDetails ? (
+                        <>
+                          {displayDetails.sweepPct}{' '}
+                          <span className="text-slate-400 text-[10px]">
+                            ({displayDetails.sweepComplete ? (isEn ? 'Full sweep' : 'Vollständig') : (isEn ? 'Partial' : 'Teilscan')})
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">–</span>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -1174,8 +1280,9 @@ export default function EcosystemPage() {
                   viewBox={`0 0 ${fsSvgWidth} ${fsSvgHeight}`}
                   className="w-full h-44 sm:h-52 overflow-visible"
                   onMouseLeave={() => {
-                    setHoveredPointIndex(null);
+                    setHoveredDateIndex(null);
                     setHoveredDm(false);
+                    setHoveredDmDate(null);
                   }}
                 >
                   {/* Dynamic horizontal grid lines & compact Y-axis labels */}
@@ -1276,9 +1383,10 @@ export default function EcosystemPage() {
                   {activeSeries.has('domainsMonitor') &&
                     dmOverlayPoints.map((pt, i) => {
                       const isLast = i === dmOverlayPoints.length - 1;
+                      const isDateActive = activeDate === pt.date;
                       return (
                         <g key={`dm-${pt.date}`} className="pointer-events-none">
-                          {activePoint?.date === pt.date && (
+                          {isDateActive && (
                             <rect
                               x={pt.x - 7}
                               y={pt.y - 7}
@@ -1293,7 +1401,7 @@ export default function EcosystemPage() {
                             width={7}
                             height={7}
                             className={
-                              activePoint?.date === pt.date
+                              isDateActive
                                 ? 'fill-indigo-600 stroke-white stroke-2'
                                 : 'fill-white stroke-indigo-600 stroke-2'
                             }
@@ -1355,12 +1463,12 @@ export default function EcosystemPage() {
                     );
                   })}
 
-                  {/* Active Point Vertical Guide Line to X-Axis */}
-                  {activePoint && (
+                  {/* Active Date Vertical Guide Line to X-Axis (works for both ForSaleDNS & Domains-Monitor-only dates) */}
+                  {activeDateX !== null && (
                     <line
-                      x1={activePoint.x}
-                      y1={activePoint.y}
-                      x2={activePoint.x}
+                      x1={activeDateX}
+                      y1={fsPaddingY}
+                      x2={activeDateX}
                       y2={fsSvgHeight - fsPaddingY}
                       stroke="#94a3b8"
                       strokeWidth="1.5"
@@ -1369,7 +1477,7 @@ export default function EcosystemPage() {
                     />
                   )}
 
-                  {/* Active Point Halo / Ring */}
+                  {/* Active ForSaleDNS Point Halo / Ring */}
                   {activePoint && activeSeries.has('forSale') && (
                     <g className="pointer-events-none">
                       <circle
@@ -1395,32 +1503,15 @@ export default function EcosystemPage() {
                     </g>
                   )}
 
-                  {/* Individual observation points visible elements (calm GSC appearance) */}
-                  {fsAllPoints.map((pt) => {
-                    const isPartial = !pt.sweepComplete;
-                    const isLastPoint = pt.idx === fsAllPoints.length - 1;
-                    const isActive = activePointIndex === pt.idx;
-                    
-                    // Dynamic X-axis tick display logic based on time range to prevent overlap
-                    const totalDates = chartDates.length;
-                    const dateIdx = pt.dateIdx;
-                    let showDateLabel = false;
-                    if (timeRange === '7d') {
-                      // All 7 dates
-                      showDateLabel = true;
-                    } else if (timeRange === '28d') {
-                      // Every ~5-6 days plus first and last
-                      showDateLabel = dateIdx === 0 || dateIdx === totalDates - 1 || dateIdx % 6 === 0;
-                    } else {
-                      // All range (~60 days): Every ~10-12 days plus first and last
-                      const step = Math.max(7, Math.floor(totalDates / 6));
-                      showDateLabel = dateIdx === 0 || dateIdx === totalDates - 1 || dateIdx % step === 0;
-                    }
+                  {/* Individual ForSaleDNS observation points */}
+                  {activeSeries.has('forSale') &&
+                    fsAllPoints.map((pt) => {
+                      const isPartial = !pt.sweepComplete;
+                      const isLastPoint = pt.idx === fsAllPoints.length - 1;
+                      const isActive = activeDate === pt.date;
 
-                    return (
-                      <g key={`pt-${pt.date}`} className="pointer-events-none">
-                        {/* Visible circle on line only if active, endpoint, or hovered */}
-                        {activeSeries.has('forSale') && (
+                      return (
+                        <g key={`pt-${pt.date}`} className="pointer-events-none">
                           <circle
                             cx={pt.x}
                             cy={pt.y}
@@ -1433,221 +1524,78 @@ export default function EcosystemPage() {
                                     : 'fill-white stroke-emerald-700 stroke-1.5')
                             }
                           />
-                        )}
 
-                        {/* Value callout on final point if active */}
-                        {activeSeries.has('forSale') && isLastPoint && !isActive && (
-                          <text
-                            x={pt.x}
-                            y={pt.y - 8}
-                            textAnchor="middle"
-                            className="text-[9px] font-mono font-bold fill-slate-800"
-                          >
-                            {formatYAxisCompact(pt.activeListings, isEn)}
-                          </text>
-                        )}
+                          {/* Value callout on final ForSaleDNS point */}
+                          {isLastPoint && !isActive && (
+                            <text
+                              x={pt.x}
+                              y={pt.y - 8}
+                              textAnchor="middle"
+                              className="text-[9px] font-mono font-bold fill-slate-800"
+                            >
+                              {formatYAxisCompact(pt.activeListings, isEn)}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
 
-                        {/* De-cluttered, non-overlapping X-axis date labels */}
-                        {showDateLabel && (
-                          <text
-                            x={pt.x}
-                            y={fsSvgHeight - fsPaddingY + 14}
-                            textAnchor="middle"
-                            className={`text-[9px] font-mono ${
-                              isActive ? 'fill-slate-900 font-bold' : 'fill-slate-500 font-medium'
-                            }`}
-                          >
-                            {formatChartAxisDate(pt.date, isEn)}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-
-                  {/* If Domains Monitor extends past ForSaleDNS, show date label at the end */}
-                  {activeSeries.has('domainsMonitor') &&
-                    fsAllPoints.length > 0 &&
-                    dmOverlayPoints.length > 0 &&
-                    dmOverlayPoints[dmOverlayPoints.length - 1].date > fsAllPoints[fsAllPoints.length - 1].date && (
+                  {/* De-cluttered, non-overlapping X-axis date labels across the unified timeline */}
+                  {chartDates.map((date, dateIdx) => {
+                    if (!visibleXAxisTicks.has(dateIdx)) return null;
+                    const totalSpan = Math.max(1, chartDates.length - 1);
+                    const x = fsPaddingX + (dateIdx / totalSpan) * (fsSvgWidth - fsPaddingX * 2);
+                    const isDateActive = activeDate === date;
+                    const isDmOnlyEnd =
+                      dateIdx === chartDates.length - 1 &&
+                      !fsPointByDate.has(date) &&
+                      dmPointByDate.has(date);
+                    return (
                       <text
-                        x={dmOverlayPoints[dmOverlayPoints.length - 1].x}
+                        key={`xaxis-${date}`}
+                        x={x}
                         y={fsSvgHeight - fsPaddingY + 14}
                         textAnchor="middle"
-                        className="text-[9px] font-mono fill-indigo-700 font-bold"
+                        className={`text-[9px] font-mono ${
+                          isDateActive
+                            ? 'fill-slate-900 font-bold'
+                            : isDmOnlyEnd
+                            ? 'fill-indigo-700 font-bold'
+                            : 'fill-slate-500 font-medium'
+                        }`}
                       >
-                        {formatChartAxisDate(dmOverlayPoints[dmOverlayPoints.length - 1].date, isEn)}
+                        {formatChartAxisDate(date, isEn)}
                       </text>
-                    )}
-
-                  {/* Curated event / milestone vertical guidelines */}
-                  {chartEvents.map((evt) => {
-                    const isEvtActive = activeEventDate === evt.date;
-                    return (
-                      <line
-                        key={`evt-line-${evt.date}`}
-                        x1={evt.x}
-                        y1={16}
-                        x2={evt.x}
-                        y2={fsSvgHeight - fsPaddingY}
-                        stroke={isEvtActive ? '#f59e0b' : '#94a3b8'}
-                        strokeWidth={isEvtActive ? 1.5 : 1}
-                        strokeDasharray="2 3"
-                        className="pointer-events-none transition-colors opacity-70"
-                      />
                     );
                   })}
 
-                  {/* Curated event / milestone top marker icons */}
-                  {chartEvents.map((evt) => {
-                    const isEvtActive = activeEventDate === evt.date;
-                    return (
-                      <g key={`evt-marker-${evt.date}`} className="pointer-events-none">
-                        {isEvtActive && (
-                          <circle
-                            cx={evt.x}
-                            cy={10}
-                            r={7.5}
-                            className="fill-none stroke-amber-500/40 stroke-[2.5px]"
-                          />
-                        )}
-                        <path
-                          d={`M ${evt.x} 5.5 L ${evt.x + 4.5} 10 L ${evt.x} 14.5 L ${evt.x - 4.5} 10 Z`}
-                          className={
-                            isEvtActive
-                              ? 'fill-amber-500 stroke-slate-950 stroke-[1.5px]'
-                              : 'fill-slate-700 stroke-white stroke-1'
-                          }
-                        />
-                      </g>
-                    );
-                  })}
-
-                  {/* Active Point Vertical Guide Line to X-Axis */}
-                  {activePoint && (
-                    <line
-                      x1={activePoint.x}
-                      y1={activePoint.y}
-                      x2={activePoint.x}
-                      y2={fsSvgHeight - fsPaddingY}
-                      stroke="#94a3b8"
-                      strokeWidth="1.5"
-                      strokeDasharray="3 3"
-                      className="pointer-events-none"
-                    />
-                  )}
-
-                  {/* Active Point Halo / Ring */}
-                  {activePoint && (
-                    <g className="pointer-events-none">
-                      <circle
-                        cx={activePoint.x}
-                        cy={activePoint.y}
-                        r={7.5}
-                        className={
-                          !activePoint.sweepComplete
-                            ? 'fill-none stroke-amber-500/50 stroke-[3px]'
-                            : 'fill-none stroke-emerald-500/50 stroke-[3px]'
-                        }
-                      />
-                      <circle
-                        cx={activePoint.x}
-                        cy={activePoint.y}
-                        r={4.5}
-                        className={
-                          !activePoint.sweepComplete
-                            ? 'fill-amber-500 stroke-white stroke-2'
-                            : 'fill-emerald-600 stroke-white stroke-2'
-                        }
-                      />
-                    </g>
-                  )}
-
-                  {/* Individual observation points visible elements */}
-                  {fsAllPoints.map((pt) => {
-                    const isPartial = !pt.sweepComplete;
-                    const isLastPoint = pt.idx === fsAllPoints.length - 1;
-                    const isWeeklyInterval = pt.idx > 0 && pt.idx % 7 === 2;
-                    const isKeyPoint =
-                      pt.idx === 0 ||
-                      (!isDmExtendingPastForSale && isLastPoint) ||
-                      (isWeeklyInterval && (chartDates.length - 1 - pt.dateIdx) >= 3);
-                    const isActive = activePointIndex === pt.idx;
-
-                    return (
-                      <g key={`pt-${pt.date}`} className="pointer-events-none">
-                        {/* Visible circle */}
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={isActive ? 5 : isKeyPoint ? 4.5 : 2.5}
-                          className={
-                            isActive
-                              ? (isPartial ? 'fill-amber-500 stroke-white stroke-2' : 'fill-emerald-600 stroke-white stroke-2')
-                              : (isPartial
-                                  ? 'fill-white stroke-amber-600 stroke-2'
-                                  : 'fill-white stroke-emerald-700 stroke-2')
-                          }
-                        />
-
-                        {/* Value callout on key points */}
-                        {isKeyPoint && !isActive && (
-                          <text
-                            x={pt.x}
-                            y={pt.y - 8}
-                            textAnchor="middle"
-                            className={`text-[9px] font-mono font-bold ${
-                              isPartial ? 'fill-amber-900' : 'fill-slate-800'
-                            }`}
-                          >
-                            {(pt.activeListings / 1000).toFixed(0)}k
-                          </text>
-                        )}
-
-                        {/* X-axis date labels on key points */}
-                        {isKeyPoint && (
-                          <text
-                            x={pt.x}
-                            y={fsSvgHeight - fsPaddingY + 14}
-                            textAnchor="middle"
-                            className={`text-[9px] font-mono ${
-                              isActive ? 'fill-slate-900 font-bold' : 'fill-slate-500 font-medium'
-                            }`}
-                          >
-                            {formatChartAxisDate(pt.date, isEn)}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-
-                  {/* If Domains Monitor extends past ForSaleDNS, show date label at the end */}
-                  {fsAllPoints.length > 0 && dmOverlayPoints.length > 0 && dmOverlayPoints[dmOverlayPoints.length - 1].date > fsAllPoints[fsAllPoints.length - 1].date && (
-                    <text
-                      x={dmOverlayPoints[dmOverlayPoints.length - 1].x}
-                      y={fsSvgHeight - fsPaddingY + 14}
-                      textAnchor="middle"
-                      className="text-[9px] font-mono fill-indigo-700 font-bold"
-                    >
-                      {formatChartAxisDate(dmOverlayPoints[dmOverlayPoints.length - 1].date, isEn)}
-                    </text>
-                  )}
-
-                  {/* Full-height contiguous vertical slices for 100% gap-free, zero-jitter tracking */}
-                  {fsAllPoints.map((pt, idx) => {
-                    const sliceWidth = (fsSvgWidth - fsPaddingX * 2) / (chartDates.length - 1);
-                    const isFirst = idx === 0;
-                    const isLast = idx === fsAllPoints.length - 1;
-                    const x = isFirst
-                      ? fsPaddingX - 10
-                      : pt.x - sliceWidth / 2;
+                  {/* Full-height contiguous vertical slices across ALL chartDates (including Domains-Monitor-only dates) */}
+                  {chartDates.map((date, dIdx) => {
+                    const totalSpan = Math.max(1, chartDates.length - 1);
+                    const centerX = fsPaddingX + (dIdx / totalSpan) * (fsSvgWidth - fsPaddingX * 2);
+                    const sliceWidth = (fsSvgWidth - fsPaddingX * 2) / totalSpan;
+                    const isFirst = dIdx === 0;
+                    const isLast = dIdx === chartDates.length - 1;
+                    const x = isFirst ? fsPaddingX - 10 : centerX - sliceWidth / 2;
                     const width = isFirst || isLast ? sliceWidth / 2 + 10 : sliceWidth;
-                    const isSelected = selectedPointIndex === pt.idx;
-                    const prevPt = pt.idx > 0 ? forSalePoints[pt.idx - 1] : null;
-                    const ptDetails = computePointDetails(pt, prevPt, isEn);
+                    const isSelected = selectedDateIndex === dIdx;
+                    const fsPt = fsPointByDate.get(date);
+                    const dmPt = dmPointByDate.get(date);
+                    const ariaParts: string[] = [formatFullDate(date, isEn)];
+                    if (fsPt) {
+                      ariaParts.push(
+                        `ForSaleDNS: ${fsPt.activeListings.toLocaleString(isEn ? 'en-US' : 'de-DE')}`
+                      );
+                    }
+                    if (dmPt) {
+                      ariaParts.push(
+                        `Domains Monitor: ${dmPt.value.toLocaleString(isEn ? 'en-US' : 'de-DE')}`
+                      );
+                    }
 
                     return (
                       <rect
-                        key={`hitbox-${pt.date}`}
+                        key={`hitbox-${date}`}
                         x={x}
                         y={22}
                         width={width}
@@ -1657,25 +1605,34 @@ export default function EcosystemPage() {
                         tabIndex={0}
                         role="button"
                         aria-pressed={isSelected}
-                        aria-label={ptDetails.ariaLabel}
-                        onMouseEnter={() => setHoveredPointIndex(pt.idx)}
+                        aria-label={ariaParts.join(', ')}
+                        onMouseEnter={() => {
+                          setHoveredDateIndex(dIdx);
+                          if (!fsPt && dmPt) {
+                            setHoveredDm(true);
+                            setHoveredDmDate(date);
+                          } else {
+                            setHoveredDm(false);
+                            setHoveredDmDate(null);
+                          }
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedPointIndex((prev) => (prev === pt.idx ? null : pt.idx));
+                          setSelectedDateIndex((prev) => (prev === dIdx ? null : dIdx));
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
-                            setSelectedPointIndex((prev) => (prev === pt.idx ? null : pt.idx));
-                          } else if (e.key === 'ArrowRight' && pt.idx < fsAllPoints.length - 1) {
+                            setSelectedDateIndex((prev) => (prev === dIdx ? null : dIdx));
+                          } else if (e.key === 'ArrowRight' && dIdx < chartDates.length - 1) {
                             e.preventDefault();
-                            setSelectedPointIndex(pt.idx + 1);
-                          } else if (e.key === 'ArrowLeft' && pt.idx > 0) {
+                            setSelectedDateIndex(dIdx + 1);
+                          } else if (e.key === 'ArrowLeft' && dIdx > 0) {
                             e.preventDefault();
-                            setSelectedPointIndex(pt.idx - 1);
+                            setSelectedDateIndex(dIdx - 1);
                           } else if (e.key === 'Escape') {
-                            setSelectedPointIndex(null);
-                            setHoveredPointIndex(null);
+                            setSelectedDateIndex(null);
+                            setHoveredDateIndex(null);
                           }
                         }}
                       />
@@ -1683,34 +1640,37 @@ export default function EcosystemPage() {
                   })}
 
                   {/* Hover targets for Domains Monitor points (on top of the slices) */}
-                  {dmOverlayPoints.map((pt) => {
-                    const fsIdx = forSalePoints.findIndex((p) => p.date === pt.date);
-                    return (
-                      <rect
-                        key={`dm-hit-${pt.date}`}
-                        x={pt.x - 12}
-                        y={pt.y - 12}
-                        width={24}
-                        height={24}
-                        fill="transparent"
-                        className="cursor-pointer"
-                        aria-label={`Domains Monitor ${pt.date}: ${pt.value}`}
-                        onMouseEnter={() => {
-                          if (fsIdx >= 0) setHoveredPointIndex(fsIdx);
-                          setHoveredDm(true);
-                          setHoveredDmDate(pt.date);
-                        }}
-                        onMouseLeave={() => {
-                          setHoveredDm(false);
-                          setHoveredDmDate(null);
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (fsIdx >= 0) setSelectedPointIndex((prev) => (prev === fsIdx ? null : fsIdx));
-                        }}
-                      />
-                    );
-                  })}
+                  {activeSeries.has('domainsMonitor') &&
+                    dmOverlayPoints.map((pt) => {
+                      const dIdx = chartDateIndex.get(pt.date);
+                      return (
+                        <rect
+                          key={`dm-hit-${pt.date}`}
+                          x={pt.x - 12}
+                          y={pt.y - 12}
+                          width={24}
+                          height={24}
+                          fill="transparent"
+                          className="cursor-pointer"
+                          aria-label={`Domains Monitor ${pt.date}: ${pt.value}`}
+                          onMouseEnter={() => {
+                            if (dIdx !== undefined) setHoveredDateIndex(dIdx);
+                            setHoveredDm(true);
+                            setHoveredDmDate(pt.date);
+                          }}
+                          onMouseLeave={() => {
+                            setHoveredDm(false);
+                            setHoveredDmDate(null);
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (dIdx !== undefined) {
+                              setSelectedDateIndex((prev) => (prev === dIdx ? null : dIdx));
+                            }
+                          }}
+                        />
+                      );
+                    })}
 
                   {/* Interactive hit areas for event markers along top edge (y=0..22) */}
                   {chartEvents.map((evt) => {
@@ -1824,9 +1784,10 @@ export default function EcosystemPage() {
                   </div>
                 )}
 
-                {/* Floating indicator for a hovered Domains Monitor point */}
-                {hoveredDmDate && (() => {
-                  const dmPt = dmOverlayPoints.find((p) => p.date === hoveredDmDate);
+                {/* Floating indicator for a hovered or pinned Domains Monitor point */}
+                {(hoveredDmDate || (!activePoint && activeDmPoint?.date)) && (() => {
+                  const targetDate = hoveredDmDate || activeDmPoint?.date;
+                  const dmPt = targetDate ? dmOverlayPoints.find((p) => p.date === targetDate) : null;
                   const dm = dmPt ? getDmDetails(dmPt.date) : null;
                   if (!dmPt || !dm) return null;
                   return (
@@ -2218,24 +2179,39 @@ export default function EcosystemPage() {
             <div className="w-full overflow-x-auto">
               <div className="min-w-[500px]">
                 <svg viewBox={`0 0 ${dmSvgWidth} ${dmSvgHeight}`} className="w-full h-32 overflow-visible">
-                  <line
-                    x1={dmPaddingX}
-                    y1={dmPaddingY}
-                    x2={dmSvgWidth - dmPaddingX}
-                    y2={dmPaddingY}
-                    stroke="#e2e8f0"
-                    strokeDasharray="4 4"
-                  />
+                  {dmScale.gridLines.map((val) => {
+                    const gy = calculateSvgY(val, dmScale, dmSvgHeight, dmPaddingY);
+                    return (
+                      <g key={`dm-grid-${val}`}>
+                        <line
+                          x1={dmPaddingX}
+                          y1={gy}
+                          x2={dmSvgWidth - dmPaddingX}
+                          y2={gy}
+                          stroke="#e2e8f0"
+                          strokeDasharray="3 3"
+                        />
+                        <text
+                          x={dmPaddingX - 8}
+                          y={gy + 3}
+                          textAnchor="end"
+                          className="text-[9px] font-mono fill-slate-500"
+                        >
+                          {formatYAxisCompact(val, isEn)}
+                        </text>
+                      </g>
+                    );
+                  })}
                   <line
                     x1={dmPaddingX}
                     y1={dmSvgHeight - dmPaddingY}
                     x2={dmSvgWidth - dmPaddingX}
                     y2={dmSvgHeight - dmPaddingY}
-                    stroke="#e2e8f0"
+                    stroke="#cbd5e1"
                   />
                   <polyline
                     fill="none"
-                    stroke="#059669"
+                    stroke="#4f46e5"
                     strokeWidth="2.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -2244,30 +2220,37 @@ export default function EcosystemPage() {
                   {dmFullPoints.map((pt, idx) => {
                     const x = dmPaddingX + (idx / (dmFullPoints.length - 1)) * (dmSvgWidth - dmPaddingX * 2);
                     const y = calculateSvgY(pt.value, dmScale, dmSvgHeight, dmPaddingY);
+                    const isFirst = idx === 0;
+                    const isLast = idx === dmFullPoints.length - 1;
+                    const showTick = dmStandaloneTicks.has(idx);
                     return (
                       <g key={pt.date} className="group">
                         <circle
                           cx={x}
                           cy={y}
-                          r="4.5"
-                          className="fill-white stroke-emerald-700 stroke-2 group-hover:stroke-[3.5px] transition-all"
+                          r={isFirst || isLast ? 4 : 2}
+                          className="fill-white stroke-indigo-600 stroke-2 transition-all"
                         />
-                        <text
-                          x={x}
-                          y={y - 10}
-                          textAnchor="middle"
-                          className="text-[10px] font-mono font-bold fill-slate-700"
-                        >
-                          {(pt.value / 1000).toFixed(0)}k
-                        </text>
-                        <text
-                          x={x}
-                          y={dmSvgHeight}
-                          textAnchor="middle"
-                          className="text-[9px] font-mono fill-slate-400"
-                        >
-                          {formatChartAxisDate(pt.date, isEn)}
-                        </text>
+                        {(isFirst || isLast) && (
+                          <text
+                            x={x}
+                            y={y - 9}
+                            textAnchor="middle"
+                            className="text-[9px] font-mono font-bold fill-indigo-900"
+                          >
+                            {formatYAxisCompact(pt.value, isEn)}
+                          </text>
+                        )}
+                        {showTick && (
+                          <text
+                            x={x}
+                            y={dmSvgHeight - dmPaddingY + 14}
+                            textAnchor="middle"
+                            className="text-[9px] font-mono fill-slate-500"
+                          >
+                            {formatChartAxisDate(pt.date, isEn)}
+                          </text>
+                        )}
                       </g>
                     );
                   })}

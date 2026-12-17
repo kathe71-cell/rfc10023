@@ -509,3 +509,94 @@ export function prepareAdoptionChartData(
   };
 }
 
+export type ChartTimeRange = '7d' | '28d' | 'all';
+
+/**
+ * Computes whole calendar days between two YYYY-MM-DD dates (later - earlier).
+ */
+export function computeDaysBetween(earlierDate: string, laterDate: string): number {
+  if (!earlierDate || !laterDate) return 0;
+  const a = Date.parse(`${earlierDate.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${laterDate.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  return Math.round((b - a) / 86_400_000);
+}
+
+/**
+ * Filters ForSaleDNS and Domains Monitor series to a true calendar window
+ * anchored on the latest available date among the currently active series.
+ */
+export function filterSeriesByTimeRange<
+  TFS extends { date: string },
+  TDM extends { date: string },
+>(
+  forSalePoints: TFS[],
+  dmPoints: TDM[],
+  timeRange: ChartTimeRange,
+  activeSeries?: Set<ChartSeriesKey> | ChartSeriesKey[]
+): { forSalePoints: TFS[]; dmPoints: TDM[] } {
+  if (timeRange === 'all') {
+    return { forSalePoints, dmPoints };
+  }
+
+  const activeSet = activeSeries
+    ? new Set(activeSeries)
+    : new Set<ChartSeriesKey>(['forSale', 'domainsMonitor']);
+  const fsActive =
+    activeSet.has('forSale') || activeSet.has('conformant') || activeSet.has('priced');
+  const dmActive = activeSet.has('domainsMonitor');
+
+  const candidateLatest: string[] = [];
+  if (fsActive && forSalePoints.length > 0) {
+    candidateLatest.push(forSalePoints[forSalePoints.length - 1].date);
+  }
+  if (dmActive && dmPoints.length > 0) {
+    candidateLatest.push(dmPoints[dmPoints.length - 1].date);
+  }
+  if (candidateLatest.length === 0) {
+    if (forSalePoints.length > 0) candidateLatest.push(forSalePoints[forSalePoints.length - 1].date);
+    if (dmPoints.length > 0) candidateLatest.push(dmPoints[dmPoints.length - 1].date);
+  }
+
+  if (candidateLatest.length === 0) {
+    return { forSalePoints: [], dmPoints: [] };
+  }
+
+  candidateLatest.sort();
+  const anchorDate = candidateLatest[candidateLatest.length - 1];
+  const anchorTime = Date.parse(`${anchorDate}T00:00:00Z`);
+  const days = timeRange === '7d' ? 7 : 28;
+  const cutoffDate = new Date(anchorTime - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+
+  return {
+    forSalePoints: forSalePoints.filter((p) => p.date >= cutoffDate),
+    dmPoints: dmPoints.filter((p) => p.date >= cutoffDate),
+  };
+}
+
+/**
+ * Selects non-overlapping X-axis tick indices across a date array.
+ * Always includes index 0 and totalDates - 1, avoiding collisions near the right edge.
+ */
+export function getVisibleXAxisTickIndices(totalDates: number, maxTicks = 7): Set<number> {
+  const indices = new Set<number>();
+  if (totalDates <= 0) return indices;
+  if (totalDates <= maxTicks) {
+    for (let i = 0; i < totalDates; i++) indices.add(i);
+    return indices;
+  }
+
+  indices.add(0);
+  const lastIdx = totalDates - 1;
+  indices.add(lastIdx);
+
+  const step = Math.max(1, Math.ceil(lastIdx / (maxTicks - 1)));
+  const minGapFromEnd = Math.max(2, Math.floor(step * 0.55));
+  for (let i = step; i < lastIdx; i += step) {
+    if (lastIdx - i >= minGapFromEnd) {
+      indices.add(i);
+    }
+  }
+  return indices;
+}
+
