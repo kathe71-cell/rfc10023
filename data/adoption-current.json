@@ -1,17 +1,17 @@
 {
-  "lastUpdated": "2026-12-17T11:18:37.078Z",
+  "lastUpdated": "2026-12-18T10:51:23.272Z",
   "sources": {
     "domainsMonitor": {
       "source": "Domains Monitor",
       "metric": "full_dataset",
-      "count": 1927913,
-      "value": 1927913,
-      "sourceDate": "2026-12-17",
+      "count": 2010065,
+      "value": 2010065,
+      "sourceDate": "2026-12-18",
       "label": "Domains with detected _for-sale record (full dataset)",
       "labelDe": "Erkannte Domains mit _for-sale Record (Vollständiger Datensatz)",
       "sourceUrl": "https://domains-monitor.com/for-sale-domains/",
-      "lastSuccessfulFetch": "2026-12-17T11:18:37.078Z",
-      "fetchedAt": "2026-12-17T11:18:37.078Z",
+      "lastSuccessfulFetch": "2026-12-18T10:51:23.272Z",
+      "fetchedAt": "2026-12-18T10:51:23.272Z",
       "mode": "automatic"
     }
   },
