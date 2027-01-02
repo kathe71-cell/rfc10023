@@ -1098,5 +1098,17 @@
     "baselineComplete": false,
     "sweepComplete": true,
     "sourceEndpoint": "stats"
+  },
+  {
+    "date": "2027-01-02",
+    "activeListings": 1445885,
+    "conformant": 0,
+    "priced": 0,
+    "dnssec": 0,
+    "inventoryCompleted": 343818996,
+    "inventoryTotal": 343818996,
+    "baselineComplete": false,
+    "sweepComplete": true,
+    "sourceEndpoint": "stats"
   }
 ]
